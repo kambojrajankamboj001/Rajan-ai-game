@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>MOB CONTROL - FULL SCREEN</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;background:#000;overflow:hidden;position:fixed;touch-action:none}
+  #gameWrap{width:100vw;height:100dvh;height:100svh;position:fixed;top:0;left:0;background:#f4a259;overflow:hidden}
+  canvas{width:100%;height:100%;display:block}
+  #hud{position:absolute;top:0;left:0;right:0;padding:12px;padding-top:calc(12px + env(safe-area-inset-top));display:flex;justify-content:space-between;z-index:10;pointer-events:none;gap:6px}
+  .pill{background:rgba(0,0,0,.75);color:#fff;padding:10px 14px;border-radius:20px;font-weight:900;font-size:15px;white-space:nowrap;backdrop-filter:blur(4px)}
+  .pill.blue{background:#2196F3}.pill.red{background:#f44336}
+  #centerMsg{position:absolute;top:32%;left:0;right:0;text-align:center;z-index:20;pointer-events:none;padding:0 20px}
+  #centerMsg h1{font-size:clamp(36px,10vw,64px);color:#fff;text-shadow:0 4px 0 #000,-2px 0 0 #000,2px 0 0 #000,0 -2px 0 #000;line-height:1.1}
+  #centerMsg p{color:#fff;font-weight:700;margin-top:10px;font-size:clamp(14px,4vw,18px);text-shadow:0 2px 0 #000;line-height:1.4}
+  #startBtn{position:absolute;bottom:110px;left:50%;transform:translateX(-50%);background:#FFD600;color:#000;border:4px solid #000;padding:16px 36px;border-radius:50px;font-size:22px;font-weight:900;z-index:30;cursor:pointer;box-shadow:0 6px 0 #000;white-space:nowrap}
+  #startBtn:active{transform:translateX(-50%) translateY(4px);box-shadow:0 2px 0 #000}
+  #fsBtn{position:absolute;top:70px;right:12px;z-index:40;background:rgba(0,0,0,.7);color:#fff;border:2px solid #fff;padding:8px 12px;border-radius:12px;font-weight:900;font-size:13px;cursor:pointer}
+  #controls{position:absolute;bottom:calc(16px + env(safe-area-inset-bottom));left:0;right:0;display:flex;justify-content:center;gap:20px;z-index:20}
+  .cbtn{width:78px;height:78px;border-radius:50%;border:4px solid #000;background:#fff;font-size:32px;font-weight:900;display:flex;align-items:center;justify-content:center;user-select:none;box-shadow:0 5px 0 #000}
+  .cbtn:active{background:#FFD600;transform:translateY(3px);box-shadow:0 2px 0 #000}
+  #hint{position:absolute;bottom:105px;left:0;right:0;text-align:center;color:#fff;font-weight:700;font-size:13px;text-shadow:0 1px 0 #000;z-index:10}
+  #scoreBar{position:absolute;top:62px;left:50%;transform:translateX(-50%);background:rgba(255,255,255,.9);padding:6px 16px;border-radius:20px;font-weight:900;font-size:14px;z-index:10}
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div class="pill blue">🔵 YOU: <span id="blueCount">1</span></div>
+    <div class="pill">⭐ LV <span id="level">1</span></div>
+    <div class="pill red">🔴 BOSS: <span id="bossHp">1000</span></div>
+  </div>
+  <div id="scoreBar">🏆 SCORE: <span id="score">0</span></div>
+  <button id="fsBtn">⛶ FULL SCREEN</button>
+  <div id="centerMsg"><h1 id="msgTitle">MOB CONTROL</h1><p id="msgSub">Swipe / ◀ ▶ se move karo<br>Gate se Army badhao, Boss ko haro!</p></div>
+  <button id="startBtn">▶ PLAY</button>
+  <div id="hint">◀ ▶ Button ya Screen Swipe se Left-Right jao</div>
+  <div id="controls">
+    <div class="cbtn" id="leftBtn">◀</div>
+    <div class="cbtn" id="rightBtn">▶</div>
+  </div>
+</div>
+
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+let W,H;
+function resize(){
+  W=canvas.width=canvas.clientWidth*devicePixelRatio;
+  H=canvas.height=canvas.clientHeight*devicePixelRatio;
+}
+window.addEventListener('resize',resize); resize();
+
+// FULL SCREEN FUNCTION
+function goFullScreen(){
+  let el=document.documentElement;
+  if(el.requestFullscreen) el.requestFullscreen();
+  else if(el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  else if(el.msRequestFullscreen) el.msRequestFullscreen();
+  // Mobile browser ke liye address bar chupao
+  setTimeout(()=>{ window.scrollTo(0,1); resize(); },300);
+}
+document.getElementById('fsBtn').addEventListener('click',goFullScreen);
+document.getElementById('startBtn').addEventListener('click',()=>{ goFullScreen(); });
+
+let running=false, gameOver=false, level=1, score=0, distance=0;
+let player={x:0.5, y:0.82};
+let blues=[], reds=[], gates=[], pickups=[], particles=[];
+let boss={hp:1000, max:1000, x:0.5, y:0.07, alive:true, hitFlash:0};
+let spawnTimer=0, keys={};
+
+function reset(){
+  blues=[{x:0.5,y:0.82}]; reds=[]; gates=[]; pickups=[]; particles=[];
+  boss={hp:1000*level, max:1000*level, x:0.5, y:0.07, alive:true, hitFlash:0};
+  distance=0; spawnTimer=0; gameOver=false; score=0;
+  document.getElementById('bossHp').textContent=boss.hp;
+  document.getElementById('level').textContent=level;
+  document.getElementById('score').textContent=score;
+  spawnGate(0.3); spawnGate(0.55);
+}
+function spawnGate(y){
+  const isMult=Math.random()>0.45;
+  const val=isMult?[2,3,4,5][Math.floor(Math.random()*4)]:[5,10,20,50][Math.floor(Math.random()*4)];
+  gates.push({x:0.18+Math.random()*0.64, y:y, mult:isMult, val:val, hit:false});
+}
+function spawnPickup(y){ pickups.push({x:0.15+Math.random()*0.7, y:y}); }
+function addBlues(n){
+  for(let i=0;i<n;i++){
+    if(blues.length>=180) break;
+    blues.push({x:player.x+(Math.random()-0.5)*0.14, y:player.y+0.02+Math.random()*0.08});
+  }
+  document.getElementById('blueCount').textContent=blues.length;
+}
+function addReds(n){
+  for(let i=0;i<n;i++) reds.push({x:0.15+Math.random()*0.7, y:-0.05-Math.random()*0.2});
+}
+
+// Touch Swipe - Full Screen pe better
+let lastX=null;
+canvas.addEventListener('touchstart',e=>{lastX=e.touches[0].clientX},{passive:true});
+canvas.addEventListener('touchmove',e=>{
+  if(lastX==null) return;
+  let dx=(e.touches[0].clientX-lastX)/canvas.clientWidth;
+  player.x=Math.max(0.08,Math.min(0.92,player.x+dx*1.4));
+  lastX=e.touches[0].clientX; e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchend',()=>lastX=null);
+
+function bindBtn(id,prop){
+  let el=document.getElementById(id);
+  el.addEventListener('touchstart',e=>{e.preventDefault();keys[prop]=true});
+  el.addEventListener('touchend',()=>keys[prop]=false);
+  el.addEventListener('mousedown',()=>keys[prop]=true);
+  el.addEventListener('mouseup',()=>keys[prop]=false);
+}
+bindBtn('leftBtn','left'); bindBtn('rightBtn','right');
+document.addEventListener('keydown',e=>{ if(e.key==='ArrowLeft') keys.left=true; if(e.key==='ArrowRight') keys.right=true; if(e.key==='f'||e.key==='F') goFullScreen(); });
+document.addEventListener('keyup',e=>{ if(e.key==='ArrowLeft') keys.left=false; if(e.key==='ArrowRight') keys.right=false; });
+
+document.getElementById('startBtn').addEventListener('click',()=>{
+  if(gameOver) level=1;
+  running=true; reset();
+  document.getElementById('startBtn').style.display='none';
+  document.getElementById('centerMsg').style.display='none';
+});
+
+function fight(){
+  for(let i=reds.length-1;i>=0;i--){
+    for(let j=blues.length-1;j>=0;j--){
+      if(Math.abs(reds[i].x-blues[j].x)<0.04 && Math.abs(reds[i].y-blues[j].y)<0.04){
+        let rx=reds[i].x, ry=reds[i].y;
+        reds.splice(i,1); blues.splice(j,1); score+=10;
+        document.getElementById('score').textContent=score;
+        for(let k=0;k<6;k++) particles.push({x:rx,y:ry,vx:(Math.random()-0.5)*0.01,vy:-Math.random()*0.01,life:20,color:'#FFEB3B'});
+        break;
+      }
+    }
+  }
+  if(boss.alive){
+    for(let j=blues.length-1;j>=0;j--){
+      if(Math.abs(blues[j].x-boss.x)<0.16 && blues[j].y<0.18){
+        blues.splice(j,1); boss.hp-=25; boss.hitFlash=5; score+=25;
+        document.getElementById('bossHp').textContent=Math.max(0,boss.hp);
+        document.getElementById('score').textContent=score;
+        if(boss.hp<=0){
+          boss.alive=false; score+=1000;
+          document.getElementById('msgTitle').textContent='🎉 BOSS DEAD!';
+          document.getElementById('msgSub').textContent='Level '+level+' Clear! Agla Level aur Hard hoga';
+          document.getElementById('centerMsg').style.display='block';
+          document.getElementById('startBtn').textContent='▶ NEXT LEVEL';
+          document.getElementById('startBtn').style.display='block';
+          running=false; level++;
+        }
+        break;
+      }
+    }
+  }
+}
+
+function update(){
+  if(!running) return;
+  if(keys.left) player.x=Math.max(0.08,player.x-0.014);
+  if(keys.right) player.x=Math.min(0.92,player.x+0.014);
+  distance+=0.003;
+  blues.forEach(b=>{
+    b.x+=(player.x-b.x)*0.08 + (Math.random()-0.5)*0.002;
+    b.y+=(player.y+0.03-b.y)*0.08;
+    b.y-=0.004;
+    if(b.y<0.12) b.y=player.y+0.05;
+  });
+  reds.forEach(r=>{ r.y+=0.0035; r.x+=Math.sin(r.y*20)*0.0008; });
+  reds=reds.filter(r=>r.y<1.05);
+  gates.forEach(g=>g.y+=0.004); pickups.forEach(p=>p.y+=0.004);
+  gates=gates.filter(g=>g.y<1.05); pickups=pickups.filter(p=>p.y<1.05);
+  spawnTimer++;
+  if(spawnTimer%90===0) spawnGate(-0.05);
+  if(spawnTimer%60===0) spawnPickup(-0.05);
+  if(spawnTimer%180===0) addReds(3+level*2);
+  gates.forEach(g=>{
+    if(!g.hit && Math.abs(g.y-player.y)<0.03 && Math.abs(g.x-player.x)<0.10){
+      g.hit=true;
+      if(g.mult) addBlues(blues.length*(g.val-1)); else addBlues(g.val);
+    }
+  });
+  pickups.forEach((p,i)=>{
+    if(Math.abs(p.y-player.y)<0.03 && Math.abs(p.x-player.x)<0.06){ pickups.splice(i,1); addBlues(1); }
+  });
+  fight();
+  if(blues.length===0 && reds.length>5){
+    running=false; gameOver=true;
+    document.getElementById('msgTitle').textContent='💀 GAME OVER';
+    document.getElementById('msgSub').textContent='Teri Army khatam! Dobara try kar | Score: '+score;
+    document.getElementById('centerMsg').style.display='block';
+    document.getElementById('startBtn').textContent='🔄 RETRY';
+    document.getElementById('startBtn').style.display='block';
+  }
+  particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life--;});
+  particles=particles.filter(p=>p.life>0);
+  if(boss.hitFlash>0) boss.hitFlash--;
+}
+
+function drawRoad(){
+  ctx.fillStyle='#f4a259'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#5d5d5d'; ctx.fillRect(W*0.05,0,W*0.90,H);
+  ctx.fillStyle='#fff';
+  for(let i=0;i<14;i++){ ctx.fillRect(W*0.492, (i*H/10 + distance*H*20)%(H+60)-30, W*0.015, H*0.06); }
+  ctx.fillStyle='#e8b26a'; ctx.fillRect(0,0,W*0.05,H); ctx.fillRect(W*0.95,0,W*0.05,H);
+}
+function draw(){
+  drawRoad();
+  gates.forEach(g=>{
+    let gw=W*0.24, gh=H*0.055;
+    ctx.fillStyle=g.mult?'#B5179E':'#2196F3';
+    ctx.fillRect((g.x-0.12)*W, g.y*H, gw, gh);
+    ctx.fillStyle='#fff'; ctx.font=`900 ${H*0.028}px Arial`; ctx.textAlign='center';
+    ctx.fillText(g.mult?'x'+g.val:'+'+g.val, g.x*W, g.y*H+gh*0.72);
+  });
+  pickups.forEach(p=>{
+    ctx.fillStyle='#FFD600'; ctx.beginPath(); ctx.arc(p.x*W,p.y*H,W*0.04,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#000'; ctx.font=`900 ${H*0.022}px Arial`; ctx.textAlign='center'; ctx.fillText('+1',p.x*W,p.y*H+H*0.008);
+  });
+  if(boss.alive){
+    ctx.fillStyle=boss.hitFlash>0?'#FF5252':'#D32F2F';
+    ctx.fillRect((boss.x-0.13)*W, boss.y*H, W*0.26, H*0.12);
+    ctx.fillStyle='#fff'; ctx.font=`900 ${H*0.032}px Arial`; ctx.textAlign='center';
+    ctx.fillText('👹 BOSS', boss.x*W, boss.y*H+H*0.06);
+    ctx.fillStyle='#000'; ctx.fillRect(W*0.2, boss.y*H+H*0.13, W*0.6, H*0.015);
+    ctx.fillStyle='#00E676'; ctx.fillRect(W*0.2, boss.y*H+H*0.13, W*0.6*(boss.hp/boss.max), H*0.015);
+  }
+  reds.forEach(r=>{
+    ctx.fillStyle='#f44336'; ctx.beginPath(); ctx.arc(r.x*W,r.y*H,W*0.032,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font=`900 ${H*0.02}px Arial`; ctx.textAlign='center'; ctx.fillText('🔴',r.x*W,r.y*H+H*0.006);
+  });
+  blues.forEach(b=>{
+    ctx.fillStyle='#2196F3'; ctx.beginPath(); ctx.arc(b.x*W,b.y*H,W*0.032,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font=`900 ${H*0.02}px Arial`; ctx.textAlign='center'; ctx.fillText('🔵',b.x*W,b.y*H+H*0.006);
+  });
+  ctx.fillStyle='#0D47A1'; ctx.beginPath(); ctx.arc(player.x*W,player.y*H,W*0.055,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font=`900 ${H*0.032}px Arial`; ctx.textAlign='center'; ctx.fillText('💣',player.x*W,player.y*H+H*0.01);
+  particles.forEach(p=>{ ctx.fillStyle=p.color; ctx.fillRect(p.x*W,p.y*H,10,10); });
+}
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
